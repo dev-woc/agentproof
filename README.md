@@ -12,13 +12,24 @@ milestones.
 
 ## Status
 
-Kickoff stage. No code yet — see PRD milestones and the project's Linear issues (team WAY) for
-current build order.
+Repo scaffold in place (packaging, tests, CI) — no product code yet. See PRD milestones and the
+project's Linear issues (team WAY) for current build order.
 
 ## Stack
 
 Python (uv). LLM calls route through the CliProxyAPI pool. No dashboard in v1; a future hosted
 demo would use the house default (Next.js + Neon on Vercel).
+
+## Development
+
+- Install [uv](https://docs.astral.sh/uv/).
+- `uv sync` — install dependencies into `.venv`.
+- `uv run pytest` — run the test suite.
+- `uv run ruff check .` — lint.
+- `uv run ruff format --check .` — check formatting.
+
+CI runs the same commands on every push and pull request (see
+[.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Boundaries
 
