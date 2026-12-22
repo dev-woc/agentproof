@@ -12,8 +12,10 @@ milestones.
 
 ## Status
 
-Repo scaffold in place (packaging, tests, CI) — no product code yet. See PRD milestones and the
-project's Linear issues (team WAY) for current build order.
+Evidence resolvers (git, filesystem, HTTP, GitHub API, tool output) and a claim-extraction +
+resolution pipeline are in place, along with a labeled benchmark and eval harness for completion
+claims (see [benchmarks/completion_claims](benchmarks/completion_claims/README.md)). See PRD
+milestones and the project's Linear issues (team WAY) for current build order.
 
 ## Stack
 
