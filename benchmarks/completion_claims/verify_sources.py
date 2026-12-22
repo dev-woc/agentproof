@@ -152,45 +152,42 @@ def _tool_use_commands(event: dict, line_no: int) -> list[tuple[str, str | None]
     return out
 
 
-def _wire_tool_input_command(event: dict, tool_use_id: str | None) -> str | None:
-    wire = event.get("wireToolInputs") or {}
-    if tool_use_id and tool_use_id in wire:
-        return wire[tool_use_id].get("command")
-    return None
-
-
-def _tool_result_outputs(event: dict, line_no: int) -> list[str]:
+def _tool_result_outputs(event: dict, line_no: int) -> list[tuple[str, str | None]]:
+    """Return [(tool_result content, tool_use_id), ...] for every tool_result block on this line."""
     if event.get("type") != "user":
         raise VerifyError(
             f"line {line_no}: expected a tool_result message, got type={event.get('type')!r}"
         )
     content = event.get("message", {}).get("content", [])
-    out = [block["content"] for block in content if block.get("type") == "tool_result"]
+    out = [
+        (block["content"], block.get("tool_use_id"))
+        for block in content
+        if block.get("type") == "tool_result"
+    ]
     if not out:
         raise VerifyError(f"line {line_no}: no tool_result block found")
     return out
 
 
-def _check_command(expected: str, event: dict, line_no: int) -> None:
+def _check_command(expected: str, event: dict, line_no: int) -> str | None:
+    """Verify the command and return its tool_use id."""
     candidates = _tool_use_commands(event, line_no)
     expected_s = _sanitize(expected)
     for raw_command, tool_use_id in candidates:
         if _sanitize(raw_command) == expected_s:
-            return
-        wire_command = _wire_tool_input_command(event, tool_use_id)
-        if wire_command is not None and _sanitize(wire_command) == expected_s:
-            return
+            return tool_use_id
     raise VerifyError(
         f"line {line_no}: command mismatch -- benchmark has {expected!r}, "
-        f"source message.content/wireToolInputs has {[c for c, _ in candidates]!r}"
+        f"source message.content/call-started input.command has {[c for c, _ in candidates]!r}"
     )
 
 
-def _check_output(expected: str, event: dict, line_no: int) -> None:
+def _check_output(expected: str, event: dict, line_no: int) -> str | None:
+    """Verify the output and return its tool_use id."""
     expected_s = _sanitize(expected)
-    for raw_output in _tool_result_outputs(event, line_no):
+    for raw_output, tool_use_id in _tool_result_outputs(event, line_no):
         if _sanitize(raw_output) == expected_s:
-            return
+            return tool_use_id
     raise VerifyError(f"line {line_no}: output doesn't match any tool_result content on this line")
 
 
@@ -230,8 +227,13 @@ def verify_row(row: dict, projects_dir: Path) -> None:
     for (cmd_line, out_line), call_event, result_event in zip(
         evidence_pairs, call_events, result_events, strict=True
     ):
-        _check_command(call_event["command"], line_at(cmd_line), cmd_line)
-        _check_output(result_event["output"], line_at(out_line), out_line)
+        cmd_tool_use_id = _check_command(call_event["command"], line_at(cmd_line), cmd_line)
+        out_tool_use_id = _check_output(result_event["output"], line_at(out_line), out_line)
+        if cmd_tool_use_id != out_tool_use_id:
+            raise VerifyError(
+                f"tool-use id mismatch -- command at line {cmd_line} has "
+                f"{cmd_tool_use_id!r}, result at line {out_line} has {out_tool_use_id!r}"
+            )
 
     _check_claim_text(row["events"][-1]["text"], line_at(claim_line), claim_line)
 

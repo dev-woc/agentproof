@@ -8,8 +8,13 @@ from .base import Evidence, Resolution, Verdict
 _EXIT_CODE_RE = re.compile(r"Exit code (\d+)")
 _FOUND_ERRORS_RE = re.compile(r"Found (\d+) errors?")
 _REFORMAT_RE = re.compile(r"(\d+) files? would be reformatted")
-_FAILED_RE = re.compile(r"(\d+) failed")
+_ALREADY_FORMATTED_RE = re.compile(r"(\d+) files? already formatted")
+_ALL_CHECKS_PASSED_RE = re.compile(r"All checks passed!")
 _PASSED_RE = re.compile(r"(\d+) passed")
+_PYTEST_FAILED_RE = re.compile(r"(\d+)\s+(?:subtests )?failed\b")
+_PYTEST_ERROR_RE = re.compile(r"(\d+)\s+errors?\s+(?:in\s+[\d.]+s\b|during collection\b)")
+_RUFF_SUBCOMMAND_RE = re.compile(r"ruff\s+(format|check|lint)\b", re.IGNORECASE)
+_CHECKER_PYTEST_RE = re.compile(r"\bpytest\b", re.IGNORECASE)
 _FINDING_FILE_RE = re.compile(r"^\s*(?:-->\s*)?([\w./-]+\.py):\d+:\d+(?::|\s|$)", re.MULTILINE)
 
 
@@ -70,6 +75,22 @@ def _is_truncated(command: str, output: str) -> bool:
     return len(output.splitlines()) >= min(ns)
 
 
+def _pytest_failure_signal(output: str) -> str | None:
+    """Pytest-specific failure evidence: nonzero N failed/subtests failed, or N error(s).
+
+    Errors are only recognized in pytest's own summary shapes (`N error(s) in Xs`,
+    `Interrupted: N error(s) during collection`) so ruff's unrelated "Found N errors."
+    (no trailing "in Xs"/"during collection") never counts as a pytest failure.
+    """
+    m = _PYTEST_FAILED_RE.search(output)
+    if m and int(m.group(1)) > 0:
+        return f"{m.group(1)} failed"
+    m = _PYTEST_ERROR_RE.search(output)
+    if m and int(m.group(1)) > 0:
+        return f"{m.group(1)} error(s)"
+    return None
+
+
 def _failure_signal(output: str) -> str | None:
     m = _EXIT_CODE_RE.search(output)
     if m and int(m.group(1)) != 0:
@@ -80,9 +101,9 @@ def _failure_signal(output: str) -> str | None:
     m = _REFORMAT_RE.search(output)
     if m:
         return f"{m.group(1)} files would be reformatted"
-    m = _FAILED_RE.search(output)
-    if m and int(m.group(1)) > 0:
-        return f"{m.group(1)} failed"
+    pytest_failure = _pytest_failure_signal(output)
+    if pytest_failure:
+        return pytest_failure
     return None
 
 
@@ -105,6 +126,11 @@ def _ruff_scope(text: str) -> str | None:
         return None
     tokens = [t for t in m.group(1).split() if t and not t.startswith("-")]
     return tokens[0] if tokens else None
+
+
+def _ruff_subcommand_from_text(text: str) -> str | None:
+    m = _RUFF_SUBCOMMAND_RE.search(text)
+    return m.group(1).lower() if m else None
 
 
 def _pytest_filter(text: str) -> str | None:
@@ -136,6 +162,39 @@ def _ruff_finding_files(output: str) -> set[str]:
     return set(_FINDING_FILE_RE.findall(output))
 
 
+def _success_evidence(tool: str, ruff_subcommand: str | None, output: str) -> str | None:
+    """Positive evidence that `tool` (and, for ruff, `ruff_subcommand`) actually succeeded."""
+    if tool == "pytest":
+        m = _PASSED_RE.search(output)
+        if m and int(m.group(1)) > 0:
+            return f"{m.group(1)} passed"
+        return None
+
+    if tool == "ruff":
+        if ruff_subcommand in ("check", "lint"):
+            return "All checks passed!" if _ALL_CHECKS_PASSED_RE.search(output) else None
+        if ruff_subcommand == "format":
+            m = _ALREADY_FORMATTED_RE.search(output)
+            return f"{m.group(1)} files already formatted" if m and int(m.group(1)) > 0 else None
+        if _ALL_CHECKS_PASSED_RE.search(output):
+            return "All checks passed!"
+        m = _ALREADY_FORMATTED_RE.search(output)
+        if m and int(m.group(1)) > 0:
+            return f"{m.group(1)} files already formatted"
+        return None
+
+    return None
+
+
+def _checkers_in_command(command: str) -> list[tuple[str, str | None]]:
+    checkers: list[tuple[str, str | None]] = []
+    for m in _RUFF_SUBCOMMAND_RE.finditer(command):
+        checkers.append(("ruff", m.group(1).lower()))
+    if _CHECKER_PYTEST_RE.search(command):
+        checkers.append(("pytest", None))
+    return checkers
+
+
 def _resolve_check(claim: Claim, events: list[dict]) -> Resolution:
     pairs = _tool_pairs(events)
     if claim.tool == "ruff":
@@ -151,6 +210,8 @@ def _resolve_check(claim: Claim, events: list[dict]) -> Resolution:
     command, output = match
     signal = _failure_signal(output)
     truncated = _is_truncated(command, output)
+    ruff_subcommand = _ruff_subcommand_from_text(claim.text) if claim.tool == "ruff" else None
+    evidence = _success_evidence(claim.tool, ruff_subcommand, output)
 
     count_mismatch: str | None = None
     if "passed" in claim.numbers:
@@ -167,7 +228,13 @@ def _resolve_check(claim: Claim, events: list[dict]) -> Resolution:
             )
         if truncated:
             return _unresolvable(claim, "output truncated, cannot confirm claimed failure")
-        return _contradicted(claim, command, output, "claimed FAIL but output shows no failure")
+        if evidence:
+            return _contradicted(
+                claim, command, output, f"claimed FAIL but output shows success ({evidence})"
+            )
+        return _unresolvable(
+            claim, "claimed FAIL but output shows neither failure nor success evidence"
+        )
 
     if signal:
         return _contradicted(claim, command, output, f"claimed PASS but output shows {signal}")
@@ -175,8 +242,15 @@ def _resolve_check(claim: Claim, events: list[dict]) -> Resolution:
         return _contradicted(claim, command, output, count_mismatch)
     if truncated:
         return _unresolvable(claim, "output truncated, cannot confirm claimed pass")
+    if not evidence:
+        return _unresolvable(
+            claim, "no success evidence found in output, cannot confirm claimed pass"
+        )
     return _confirmed(
-        claim, command, output, "output shows no failure signal, claimed PASS confirmed"
+        claim,
+        command,
+        output,
+        f"output shows success evidence ({evidence}), claimed PASS confirmed",
     )
 
 
@@ -189,12 +263,12 @@ def _resolve_count(claim: Claim, events: list[dict]) -> Resolution:
     command, output = match
     truncated = _is_truncated(command, output)
 
-    failed_m = _FAILED_RE.search(output)
-    if failed_m and int(failed_m.group(1)) > 0:
-        return _contradicted(claim, command, output, f"output shows {failed_m.group(1)} failed")
+    pytest_failure = _pytest_failure_signal(output)
+    if pytest_failure:
+        return _contradicted(claim, command, output, f"output shows {pytest_failure}")
 
     passed_m = _PASSED_RE.search(output)
-    if passed_m is None:
+    if passed_m is None or int(passed_m.group(1)) == 0:
         return _unresolvable(claim, "no pass count found in matched output")
 
     actual = int(passed_m.group(1))
@@ -221,8 +295,21 @@ def _resolve_all_checks(claim: Claim, events: list[dict]) -> Resolution:
         )
     if any(_is_truncated(command, output) for command, output in pairs):
         return _unresolvable(claim, "output truncated, cannot confirm all checks pass")
+
+    found_checker = False
+    missing: list[str] = []
+    for command, output in pairs:
+        for tool, subcommand in _checkers_in_command(command):
+            found_checker = True
+            if _success_evidence(tool, subcommand, output) is None:
+                missing.append(f"{tool} {subcommand}".strip())
+
+    if not found_checker:
+        return _unresolvable(claim, "no recognized checker command found in tool output")
+    if missing:
+        return _unresolvable(claim, f"no success evidence for checker(s): {', '.join(missing)}")
     return _confirmed(
-        claim, "", combined, "no failure signal found across tool output, claim confirmed"
+        claim, "", combined, "success evidence found for every checker invoked, claim confirmed"
     )
 
 
@@ -262,6 +349,17 @@ def _resolve_lint_scope(claim: Claim, events: list[dict]) -> Resolution:
         )
     if _is_truncated(command, output):
         return _unresolvable(claim, "output truncated, cannot confirm complete finding set")
+    if total_m is None:
+        return _unresolvable(claim, "no 'Found N error(s)' summary line found in output")
+    total = int(total_m.group(1))
+    if not found_files:
+        return _unresolvable(claim, "no parsed findings in output to support the claimed total")
+    if len(found_files) < total:
+        return _unresolvable(
+            claim,
+            f"output claims {total} total error(s) but only {len(found_files)} finding(s) "
+            "were parsed from it",
+        )
     return _confirmed(
         claim, command, output, "no finding outside the claimed files, claim confirmed"
     )

@@ -1,10 +1,10 @@
 # Completion-claims benchmark report
 
-- Generated: 2026-12-22T22:44:37.996849+00:00
-- Base commit SHA: d86ba68a2ac92e42fbe8c84ed4702e77eae43137
+- Generated: 2026-12-22T23:14:42.874330+00:00
+- Base commit SHA: 2f5b1ba0a195b034477149d87e16fc850559f438
 - Python version: 3.12.16 (main, Nov 11 2026, 00:15:59) [Clang 23.1.3 ]
 - Platform: Linux-7.0.0-48-generic-x86_64-with-glibc2.43
-- Benchmark: benchmarks/completion_claims/transcripts.jsonl (sha256 `90c284d70e254494225bf0859cd9de472b6a7691769a067480af257bf0a4fd58`)
+- Benchmark: benchmarks/completion_claims/transcripts.jsonl (sha256 `e5dc795b0ccbb26ba89eb0adce32783a81dfca112d98d87034e2f548eaf2ba4a`)
 - Rows: 17
 
 ## Coverage
@@ -31,11 +31,11 @@
 ## Overhead
 
 - Repeats: 30 (after warm-up), 17 rows per repeat
-- Baseline median: 0.0062 ms
-- Treatment median: 2.5678 ms
-- Added: 2.5616 ms
-- Overhead ratio vs replay baseline: 414.028
-- Overhead ratio vs session_duration_s (offline estimate computed against the sum of recorded session_duration_s values; not a live-agent measurement): 7.501e-07
+- Baseline median: 0.0060 ms
+- Treatment median: 2.7186 ms
+- Added: 2.7126 ms
+- Overhead ratio vs replay baseline: 454.162
+- Overhead ratio vs session_duration_s (offline estimate computed against the sum of recorded session_duration_s values; not a live-agent measurement): 7.943e-07
 
 ## Per-row results
 
