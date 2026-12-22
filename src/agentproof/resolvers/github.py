@@ -56,13 +56,6 @@ def _request(url: str, timeout: float) -> tuple[_ApiResult | None, Resolution | 
 
 
 def _handle_status(url: str, result: _ApiResult) -> Resolution | None:
-    if result.status == 404:
-        return Resolution(
-            verdict=Verdict.CONTRADICTED,
-            evidence=[Evidence("github", url, {"status": 404}, "resource not found")],
-            reason="resource not found (404)",
-        )
-
     remaining = result.headers.get("x-ratelimit-remaining") if result.headers else None
     if result.status in (401, 403, 429) and remaining == "0":
         return _unresolvable(
@@ -73,6 +66,57 @@ def _handle_status(url: str, result: _ApiResult) -> Resolution | None:
     if not (200 <= result.status < 300):
         return _unresolvable(url, f"unexpected status {result.status}", {"status": result.status})
     return None
+
+
+def _resolve_404(owner: str, repo: str, base_url: str, timeout: float, primary_url: str, kind: str, number: int) -> Resolution:
+    repo_url = f"{base_url}/repos/{owner}/{repo}"
+    repo_result, err = _request(repo_url, timeout)
+    if err is not None:
+        return err
+
+    primary_evidence = Evidence("github", primary_url, {"status": 404}, f"{kind} #{number} not found")
+
+    if repo_result.status == 200:
+        try:
+            payload = json.loads(repo_result.body.decode("utf-8", errors="replace"))
+        except ValueError:
+            payload = {}
+        reason = f"{kind} #{number} not found in visible repo"
+        return Resolution(
+            verdict=Verdict.CONTRADICTED,
+            evidence=[
+                primary_evidence,
+                Evidence(
+                    "github",
+                    repo_url,
+                    {"status": 200, "private": payload.get("private")},
+                    reason,
+                ),
+            ],
+            reason=reason,
+        )
+
+    if repo_result.status == 404:
+        token_present = bool(os.environ.get("GITHUB_TOKEN"))
+        reason = "repository not found or not visible (GitHub returns 404 for private repos without sufficient auth)"
+        return Resolution(
+            verdict=Verdict.UNRESOLVABLE,
+            evidence=[
+                primary_evidence,
+                Evidence(
+                    "github",
+                    repo_url,
+                    {"status": 404, "token_present": token_present},
+                    reason,
+                ),
+            ],
+            reason=reason,
+        )
+
+    status_resolution = _handle_status(repo_url, repo_result)
+    if status_resolution is not None:
+        return status_resolution
+    return _unresolvable(repo_url, f"unexpected status {repo_result.status}", {"status": repo_result.status})
 
 
 def resolve_pr_state(
@@ -89,6 +133,9 @@ def resolve_pr_state(
     if err is not None:
         return err
 
+    if result.status == 404:
+        return _resolve_404(owner, repo, base_url, timeout, url, "PR", number)
+
     status_resolution = _handle_status(url, result)
     if status_resolution is not None:
         return status_resolution
@@ -104,7 +151,6 @@ def resolve_pr_state(
         "state": state,
         "merged": merged,
         "merged_at": payload.get("merged_at"),
-        "merge_commit_sha": payload.get("merge_commit_sha"),
         "html_url": payload.get("html_url"),
     }
 
@@ -135,6 +181,9 @@ def resolve_issue_state(
     result, err = _request(url, timeout)
     if err is not None:
         return err
+
+    if result.status == 404:
+        return _resolve_404(owner, repo, base_url, timeout, url, "issue", number)
 
     status_resolution = _handle_status(url, result)
     if status_resolution is not None:

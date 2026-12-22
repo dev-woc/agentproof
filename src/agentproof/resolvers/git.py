@@ -125,7 +125,7 @@ def resolve_commit_message(repo: str, rev: str, contains: str) -> Resolution:
 def resolve_diff_touches(
     repo: str, rev: str, path: str, contains: str | None = None
 ) -> Resolution:
-    checked = f"git -C {repo} show --name-only --format= {rev}"
+    checked = f"git -C {repo} show -m --first-parent --name-only --format= {rev}"
     if not _valid_rev(rev):
         return _unresolvable(checked, f"rejected unsafe rev: {rev!r}")
 
@@ -133,7 +133,7 @@ def resolve_diff_touches(
     if err is not None:
         return err
 
-    result, err = _try_run(repo, ["show", "--name-only", "--format=", rev], checked)
+    result, err = _try_run(repo, ["show", "-m", "--first-parent", "--name-only", "--format=", rev], checked)
     if err is not None:
         return err
 
@@ -161,8 +161,8 @@ def resolve_diff_touches(
             reason=f"{path} touched by {rev}",
         )
 
-    diff_checked = f"git -C {repo} show {rev} -- {path}"
-    diff_result, err = _try_run(repo, ["show", rev, "--", path], diff_checked)
+    diff_checked = f"git -C {repo} show -m --first-parent --format= {rev} -- {path}"
+    diff_result, err = _try_run(repo, ["show", "-m", "--first-parent", "--format=", rev, "--", path], diff_checked)
     if err is not None:
         return err
 

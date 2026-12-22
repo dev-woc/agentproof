@@ -17,6 +17,11 @@ def _unresolvable(checked: str, detail: str, observed: dict | None = None) -> Re
     )
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def resolve_url(
     url: str,
     *,
@@ -24,6 +29,7 @@ def resolve_url(
     contains: str | None = None,
     timeout: float = 10.0,
     max_bytes: int = 1_000_000,
+    follow_redirects: bool = True,
 ) -> Resolution:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -34,18 +40,26 @@ def resolve_url(
     status = None
     final_url = url
     content_type = ""
+    location = None
     body = b""
     try:
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            if follow_redirects:
+                opened = urllib.request.urlopen(request, timeout=timeout)
+            else:
+                opener = urllib.request.build_opener(_NoRedirectHandler)
+                opened = opener.open(request, timeout=timeout)
+            with opened as response:
                 status = response.status
                 final_url = response.geturl()
                 content_type = response.headers.get("Content-Type", "")
+                location = response.headers.get("Location")
                 body = response.read(max_bytes + 1)
         except urllib.error.HTTPError as exc:
             status = exc.code
             final_url = exc.geturl() or url
             content_type = exc.headers.get("Content-Type", "") if exc.headers else ""
+            location = exc.headers.get("Location") if exc.headers else None
             body = exc.read(max_bytes + 1)
     except urllib.error.URLError as exc:
         return _unresolvable(url, f"network error: {exc.reason}")
@@ -65,6 +79,8 @@ def resolve_url(
         "content_type": content_type,
         "body_excerpt": excerpt,
         "truncated": truncated,
+        "redirected": final_url != url,
+        "location": location,
     }
 
     if status != expected_status:
