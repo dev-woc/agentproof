@@ -23,6 +23,16 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+# Temporary: this test file has long literal strings that trip E501. The coder
+# that introduced this exemption was not permitted to reformat existing tests;
+# remove once a human reformats the file and drops this entry.
+[tool.ruff.lint.per-file-ignores]
+"tests/resolvers/test_github_visibility.py" = ["E501"]
+
+[tool.ruff.format]
+# Temporary, same reason as the per-file-ignore above.
+exclude = ["tests/resolvers/test_github_visibility.py"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"

@@ -8,6 +8,7 @@ from .git import (
 )
 from .github import resolve_issue_state, resolve_pr_state
 from .http import resolve_url
+from .tool_output import resolve_tool_output
 
 __all__ = [
     "Evidence",
@@ -23,4 +24,5 @@ __all__ = [
     "resolve_url",
     "resolve_pr_state",
     "resolve_issue_state",
+    "resolve_tool_output",
 ]
