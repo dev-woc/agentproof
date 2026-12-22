@@ -25,7 +25,9 @@ def resolve_file_exists(path: str) -> Resolution:
     if not exists:
         return Resolution(
             verdict=Verdict.CONTRADICTED,
-            evidence=[Evidence("filesystem", checked, {"exists": False}, f"{checked} does not exist")],
+            evidence=[
+                Evidence("filesystem", checked, {"exists": False}, f"{checked} does not exist")
+            ],
             reason=f"{checked} does not exist",
         )
 
@@ -88,7 +90,9 @@ def resolve_file_contains(
     if not exists:
         return Resolution(
             verdict=Verdict.CONTRADICTED,
-            evidence=[Evidence("filesystem", checked, {"exists": False}, f"{checked} does not exist")],
+            evidence=[
+                Evidence("filesystem", checked, {"exists": False}, f"{checked} does not exist")
+            ],
             reason=f"{checked} does not exist",
         )
 
@@ -130,7 +134,9 @@ def resolve_file_contains(
         return Resolution(
             verdict=Verdict.CONTRADICTED,
             evidence=[
-                Evidence("filesystem", checked, observed, f"{checked} does not contain {expected!r}")
+                Evidence(
+                    "filesystem", checked, observed, f"{checked} does not contain {expected!r}"
+                )
             ],
             reason="pattern not found",
         )
