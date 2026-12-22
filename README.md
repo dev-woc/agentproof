@@ -12,8 +12,28 @@ milestones.
 
 ## Status
 
-Kickoff stage. No code yet — see PRD milestones and the project's Linear issues (team WAY) for
-current build order.
+Kickoff stage. See PRD milestones and the project's Linear issues (team WAY) for current build
+order.
+
+## Evidence resolvers
+
+`src/agentproof/resolvers/` checks a discrete claim against real, independently observable state.
+Each `resolve_*` function returns a `Resolution` with a `verdict`:
+
+- `confirmed` — the real state matches the claim.
+- `contradicted` — the check ran fine and the real state disagrees with the claim.
+- `unresolvable` — the check itself couldn't run (missing binary, bad path, network/DNS error,
+  timeout, rate limit, 5xx) — never used just because a claim turned out false.
+
+Modules:
+
+- `git.py` — commit existence, commit message content, whether a diff touched/added given text to
+  a path, and whether a local branch has been pushed to a remote. Shells out to `git` via
+  `subprocess.run(..., shell=False)`.
+- `filesystem.py` — file existence, file content (substring or regex), and file absence.
+- `http.py` — fetches a URL via stdlib `urllib` and checks status/content.
+- `github.py` — checks PR/issue state via the GitHub REST API. `GITHUB_TOKEN` is optional; without
+  it, requests are unauthenticated and limited to 60 requests/hour per IP.
 
 ## Stack
 
