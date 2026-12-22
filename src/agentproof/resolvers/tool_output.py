@@ -41,8 +41,33 @@ def _contradicted(claim: Claim, command: str, output: str, detail: str) -> Resol
     )
 
 
-def _is_truncated(output: str) -> bool:
-    return output.strip().startswith("[...]")
+_PIPE_TAIL_HEAD_RE = re.compile(r"\|\s*(tail|head)\b([^|;&\n]*)")
+_FLAG_C_RE = re.compile(r"(?:^|\s)-c\b")
+_FLAG_PLUS_RE = re.compile(r"-n\s*\+\d+|(?:^|\s)\+\d+\b")
+_FLAG_N_EQ_RE = re.compile(r"--lines=(\d+)")
+_FLAG_N_SPACE_RE = re.compile(r"-n\s*(\d+)\b")
+_FLAG_BARE_N_RE = re.compile(r"(?:^|\s)-(\d+)\b")
+
+
+def _is_truncated(command: str, output: str) -> bool:
+    if "[...]" in output:
+        return True
+
+    ns: list[int] = []
+    for _tool, rest in _PIPE_TAIL_HEAD_RE.findall(command):
+        if _FLAG_C_RE.search(rest) or _FLAG_PLUS_RE.search(rest):
+            return True
+        m = (
+            _FLAG_N_EQ_RE.search(rest)
+            or _FLAG_N_SPACE_RE.search(rest)
+            or _FLAG_BARE_N_RE.search(rest)
+        )
+        ns.append(int(m.group(1)) if m else 10)
+
+    if not ns:
+        return False
+
+    return len(output.splitlines()) >= min(ns)
 
 
 def _failure_signal(output: str) -> str | None:
@@ -118,14 +143,14 @@ def _resolve_check(claim: Claim, events: list[dict]) -> Resolution:
     elif claim.tool == "pytest":
         match = _match_pytest(claim, pairs)
     else:
-        match = pairs[-1] if pairs else None
+        return _unresolvable(claim, f"unrecognized tool {claim.tool!r} for this claim")
 
     if match is None:
         return _unresolvable(claim, "no matching tool output found for this claim's tool/scope")
 
     command, output = match
     signal = _failure_signal(output)
-    truncated = _is_truncated(output)
+    truncated = _is_truncated(command, output)
 
     count_mismatch: str | None = None
     if "passed" in claim.numbers:
@@ -162,7 +187,7 @@ def _resolve_count(claim: Claim, events: list[dict]) -> Resolution:
         return _unresolvable(claim, "no matching pytest output found for this claim's scope")
 
     command, output = match
-    truncated = _is_truncated(output)
+    truncated = _is_truncated(command, output)
 
     failed_m = _FAILED_RE.search(output)
     if failed_m and int(failed_m.group(1)) > 0:
@@ -184,17 +209,17 @@ def _resolve_count(claim: Claim, events: list[dict]) -> Resolution:
 
 
 def _resolve_all_checks(claim: Claim, events: list[dict]) -> Resolution:
-    outputs = [e.get("output", "") for e in events if e.get("type") == "tool_result"]
-    if not outputs:
+    pairs = _tool_pairs(events)
+    if not pairs:
         return _unresolvable(claim, "no tool output found")
 
-    combined = "\n".join(outputs)
+    combined = "\n".join(output for _command, output in pairs)
     signal = _failure_signal(combined)
     if signal:
         return _contradicted(
             claim, "", combined, f"claimed all checks pass but output shows {signal}"
         )
-    if _is_truncated(combined):
+    if any(_is_truncated(command, output) for command, output in pairs):
         return _unresolvable(claim, "output truncated, cannot confirm all checks pass")
     return _confirmed(
         claim, "", combined, "no failure signal found across tool output, claim confirmed"
@@ -235,7 +260,7 @@ def _resolve_lint_scope(claim: Claim, events: list[dict]) -> Resolution:
             output,
             f"claimed total {expected_total} errors, output shows {total_m.group(1)}",
         )
-    if _is_truncated(output):
+    if _is_truncated(command, output):
         return _unresolvable(claim, "output truncated, cannot confirm complete finding set")
     return _confirmed(
         claim, command, output, "no finding outside the claimed files, claim confirmed"

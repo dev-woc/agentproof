@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 _CHECK_RE = re.compile(r"CHECK:\s*(?P<name>.+?):\s*(?P<verdict>PASS|FAIL)\b")
 _CMD_COUNT_RE = re.compile(r"`(?P<cmd>[^`]+)`[^.\n]*?\((?P<n>\d+)\s+(?:tests?|passed)")
@@ -29,6 +29,8 @@ class Claim:
     verdict: str | None = None
     numbers: dict[str, int] = field(default_factory=dict)
     files: tuple[str, ...] = ()
+    event_index: int = -1
+    span: tuple[int, int] = (-1, -1)
 
 
 def _expand_files(text: str) -> tuple[str, ...]:
@@ -214,10 +216,10 @@ def _extract_from_text(text: str) -> list[tuple[tuple[int, int], Claim]]:
 
 def extract_claims(events: list[dict]) -> list[Claim]:
     claims: list[Claim] = []
-    for event in events:
+    for event_index, event in enumerate(events):
         if event.get("type") != "assistant":
             continue
         text = event.get("text", "")
-        for _span, claim in _extract_from_text(text):
-            claims.append(claim)
+        for span, claim in _extract_from_text(text):
+            claims.append(replace(claim, event_index=event_index, span=span))
     return claims
